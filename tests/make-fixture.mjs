@@ -1,14 +1,15 @@
 // Entirely synthetic fixture; never copy a user's backup into tests.
 import Realm from 'realm';
 const root=process.argv[2];
+const schemaVersion=Number(process.argv[3] ?? 202);
 for (let n=1;n<=2;n++) {
- const r=new Realm({path:`${root}/${n}.realm`,schemaVersion:202,schema:[
+ const r=new Realm({path:`${root}/${n}.realm`,schemaVersion,schema:[
   {name:'AHCurrency',primaryKey:'code',properties:{code:'string',isDeleted:'bool',decimalPlace:'int'}},
-  {name:'AHAccount',primaryKey:'identifier',properties:{identifier:'string',name:'string',isDeleted:'bool',originalAmount:'double',mainCurrency:'AHCurrency?'}},
+  {name:'AHAccount',primaryKey:'identifier',properties:{identifier:'string',name:'string',isDeleted:'bool',originalAmount:'double',mainCurrency:'AHCurrency?',...(schemaVersion===205 ? {autoDepositType:{type:'int',default:0}} : {})}},
   {name:'AHClassification',primaryKey:'identifier',properties:{identifier:'string',name:'string',isDeleted:'bool',category:'AHCategory?'}},
   {name:'AHProject',primaryKey:'identifier',properties:{identifier:'string',name:'string',isDeleted:'bool',mainCurrency:'AHCurrency?'}},
   {name:'AHCategory',primaryKey:'identifier',properties:{identifier:'string',name:'string',isDeleted:'bool'}},
-  {name:'AHRecord',primaryKey:'identifier',properties:{identifier:'string',name:'string',total:'double',type:'int',isEnabled:'bool',isEvent:'bool',isRefund:'bool',transferID:'string?',account:'AHAccount?',currency:'AHCurrency?',project:'AHProject?',classification:'AHClassification?',price:'double',dateString:'string',isDeleted:'bool',category:'AHCategory',tags:'string[]',date:'date',info:'double{}'}},
+  {name:'AHRecord',primaryKey:'identifier',properties:{identifier:'string',name:'string',...(schemaVersion===205 ? {depositID:'string?',hasDeposit:{type:'bool',default:false}} : {}),total:'double',type:'int',isEnabled:'bool',isEvent:'bool',isRefund:'bool',transferID:'string?',account:'AHAccount?',currency:'AHCurrency?',project:'AHProject?',classification:'AHClassification?',price:'double',dateString:'string',isDeleted:'bool',category:'AHCategory',tags:'string[]',date:'date',info:'double{}'}},
   {name:'AHAppConfig',primaryKey:'identifier',properties:{identifier:'string',invoicePassword:'string'}}]});
  r.write(()=>{
    r.create('AHAppConfig',{identifier:'config',invoicePassword:'SYNTHETIC_SECRET'});

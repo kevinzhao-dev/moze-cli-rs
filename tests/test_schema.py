@@ -74,6 +74,30 @@ r.close(); process.exit(0);"""
             'realm_schema_version':202, 'schemas':self.schemas})+'\n')
         self.assertEqual(sync.build(export, self.root/'empty.sqlite3', {}), {})
 
+    def test_version_205_updates_snapshot_and_unknown_version_preserves_it(self):
+        for version in (205, 206):
+            fixture = self.root/f'fixture-{version}'
+            fixture.mkdir()
+            subprocess.run(['node', str(ROOT/'tests/make-fixture.mjs'),
+                            str(fixture), str(version)],
+                           check=True, capture_output=True, timeout=30)
+            with zipfile.ZipFile(self.source/f'MOZE_4.0_2026-01-0{version-203}_12:00:00.zip', 'w') as z:
+                z.write(fixture/'2.realm', 'moze.realm')
+            before = sync.digest(self.db)
+            if version == 205:
+                result = sync.sync(self.source, self.data, 'node')
+                self.assertEqual(result['status'], 'updated')
+                self.assertNotEqual(sync.digest(self.db), before)
+                with closing(sqlite3.connect(self.db)) as c:
+                    metadata = dict(c.execute('SELECT key,value FROM metadata'))
+                    self.assertEqual(json.loads(metadata['realm_schema_version']), 205)
+                    self.assertEqual(c.execute("SELECT count(*) FROM objects WHERE type='AHRecord'").fetchone()[0], 3)
+            else:
+                with self.assertRaisesRegex(ValueError, 'Unsupported MOZE'):
+                    sync.sync(self.source, self.data, 'node')
+                self.assertEqual(sync.digest(self.db), before)
+        self.assertEqual(len(list((self.data/'snapshots').glob('*.sqlite3'))), 2)
+
     def test_unchanged_legacy_unsupported_database_is_not_mirrored(self):
         with closing(sqlite3.connect(self.db)) as c, c:
             c.execute("DELETE FROM source_schema WHERE type='AHRecord'")

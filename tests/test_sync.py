@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -63,6 +64,42 @@ class Pipeline(unittest.TestCase):
         (self.source/'MOZE_4.0_2026-01-03_12:00:00.zip').write_bytes(b'broken')
         with self.assertRaises(zipfile.BadZipFile): self.run_sync()
         self.assertEqual(sync.digest(db),before)
+    def test_mirror_only_written_when_needed(self):
+        mirror=self.root/'mirror'
+        first=sync.sync(self.source,self.data,'node',mirror)
+        target=mirror/(first['sha256']+'.sqlite3')
+        before=target.stat().st_mtime_ns
+        with patch.object(sync,'atomic_copy',wraps=sync.atomic_copy) as copy:
+            self.assertEqual(sync.sync(self.source,self.data,'node',mirror)['status'],'unchanged')
+            copy.assert_not_called()
+        self.assertEqual(target.stat().st_mtime_ns,before)
+        target.unlink()
+        sync.sync(self.source,self.data,'node',mirror)
+        self.assertEqual(sync.digest(target),sync.digest(self.data/'finance.sqlite3'))
+        damaged=bytearray(target.read_bytes());damaged[-1]^=1
+        target.write_bytes(damaged)
+        sync.sync(self.source,self.data,'node',mirror)
+        self.assertEqual(sync.digest(target),sync.digest(self.data/'finance.sqlite3'))
+        self.add(2)
+        second=sync.sync(self.source,self.data,'node',mirror)
+        self.assertEqual(second['status'],'updated')
+        self.assertEqual(sync.digest(mirror/(second['sha256']+'.sqlite3')),sync.digest(self.data/'finance.sqlite3'))
+        self.assertTrue(target.exists())
+
+    def test_failed_mirror_retries_without_reimport(self):
+        mirror=self.root/'mirror'
+        original=sync.atomic_copy
+        def fail_mirror(source,target):
+            if target.parent == mirror.resolve(): raise OSError('Synthetic mirror failure')
+            return original(source,target)
+        with patch.object(sync,'atomic_copy',side_effect=fail_mirror):
+            with self.assertRaisesRegex(OSError,'Synthetic mirror failure'):
+                sync.sync(self.source,self.data,'node',mirror)
+        before=sync.digest(self.data/'finance.sqlite3')
+        with patch.object(sync,'build',side_effect=AssertionError('Unexpected reimport')):
+            result=sync.sync(self.source,self.data,'node',mirror)
+        self.assertEqual(result['status'],'unchanged')
+        self.assertEqual(sync.digest(mirror/(result['sha256']+'.sqlite3')),before)
     def test_rollback_rejected(self):
         second=self.add(2);self.run_sync();second.unlink()
         with self.assertRaisesRegex(ValueError,'rollback'): self.run_sync()

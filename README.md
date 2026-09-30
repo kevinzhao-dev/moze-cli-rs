@@ -1,7 +1,7 @@
 # moze-rs
 
 A read-only Rust CLI for agents that converts MOZE 4 iCloud ZIP backups into private SQLite snapshots.
-Currently supports macOS and MOZE 4 `moze.realm` backups using Realm schema 202.
+Currently supports macOS and MOZE 4 `moze.realm` backups using Realm schemas 202 and 205.
 Imports validate required models, field types, and relationships. Unsupported versions or incompatible schemas stop the import and leave the existing database intact.
 
 ## Architecture
@@ -65,20 +65,22 @@ Optionally mirror **completed, immutable SQLite snapshots** to a separate iCloud
   --mirror "$HOME/Library/Mobile Documents/com~apple~CloudDocs/MozeRS/snapshots"
 ```
 
-The active database stays local. iCloud receives only closed snapshots, avoiding synchronization of SQLite journal or WAL files. If mirroring fails, the local database may already have been updated, but only to a validated snapshot. Run the command again to retry the mirror.
+The active database stays local. iCloud receives only closed snapshots, avoiding synchronization of SQLite journal or WAL files. An identical existing mirror is not rewritten during periodic checks. Missing or damaged mirrors are copied again. If mirroring fails, the local database may already have been updated, but only to a validated snapshot. Run the command again to retry the mirror.
 
 macOS must be able to read the iCloud backup contents. Unavailable downloads or insufficient permissions cause an error.
 
-## Daily updates
+## Scheduled updates
 
 ```sh
 python3 scripts/schedule.py install --hour 14 --minute 0
+# Or check every hour on the hour:
+python3 scripts/schedule.py install --hourly
 # Optional: append --mirror "$HOME/Library/Mobile Documents/com~apple~CloudDocs/MozeRS/snapshots"
 launchctl print "gui/$(id -u)/local.moze-rs.sync"
 python3 scripts/schedule.py uninstall
 ```
 
-The macOS LaunchAgent runs daily at the configured local time and also at login or when loaded. It requires the user to be logged in. Imports cannot run while the Mac is shut down; the next login triggers another check.
+The macOS LaunchAgent runs daily at the configured local time, or every hour with `--hourly`, and also at login or when loaded. Use `--minute` to choose the minute within each hour (default: 0). It requires the user to be logged in. Imports cannot run while the Mac is shut down; the next login triggers another check.
 
 Scheduling does not depend on GitHub Actions, Codex, or a cloud agent. The job does not retain transaction logs. Check `backup_time` and `imported_at` in `status`, along with the launchctl exit code, to verify updates.
 

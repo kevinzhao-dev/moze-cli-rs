@@ -23,7 +23,8 @@ SAFE = {'AHAccount','AHAccountGroup','AHAccountPayment','AHBudget','AHCategory',
 
 # Compatibility contract, not a row-count heuristic: an empty MOZE account is valid.
 # New Realm versions require explicit review before they can replace a good snapshot.
-SUPPORTED_REALM_VERSION = 202
+# 205 adds fields without changing the 202 core field/link contract.
+SUPPORTED_REALM_VERSIONS = {202, 205}
 CORE_FIELDS = {
     'AHRecord': {'dateString':'string', 'date':'date', 'price':'double',
                  'total':'double', 'type':'int', 'isEnabled':'bool',
@@ -38,7 +39,7 @@ CORE_FIELDS = {
 }
 
 def validate_schema(version, definitions):
-    if version != SUPPORTED_REALM_VERSION:
+    if version not in SUPPORTED_REALM_VERSIONS:
         raise ValueError('Unsupported MOZE Realm schema version')
     schemas = {s['name']:s for s in definitions}
     if len(schemas) != len(definitions):
@@ -101,6 +102,17 @@ def atomic_copy(source, target):
         os.replace(tmp,target)
     finally:
         Path(tmp).unlink(missing_ok=True)
+
+def mirror_snapshot(current, mirror, sha):
+    private_dir(mirror)
+    target=mirror/(sha+'.sqlite3')
+    # A completed identical mirror needs no write. Missing or damaged copies
+    # are retried even when the source backup has not changed.
+    if (not target.is_symlink() and target.is_file()
+            and target.stat().st_size == current.stat().st_size
+            and digest(target) == digest(current)):
+        return
+    atomic_copy(current,target)
 
 def build(export, db, metadata):
     con = sqlite3.connect(db)
@@ -195,7 +207,7 @@ def sync(source,data,node,mirror=None):
                     definitions=[json.loads(row[0]) for row in c.execute('SELECT definition FROM source_schema')]
                     validate_schema(old.get('realm_schema_version'), definitions)
                 if mirror:
-                    private_dir(mirror); atomic_copy(current,mirror/(sha+'.sqlite3'))
+                    mirror_snapshot(current,mirror,sha)
                 return {'status':'unchanged','backup_time':date,'sha256':sha}
             if date==old.get('backup_time'): raise ValueError('Same timestamp has different backup contents')
             with zipfile.ZipFile(archive) as z:
@@ -211,7 +223,7 @@ def sync(source,data,node,mirror=None):
             # Publishing only happens after all validation; failed imports leave current intact.
             atomic_copy(tmp/'new.sqlite3',current)
             if mirror:
-                private_dir(mirror); atomic_copy(current,mirror/(sha+'.sqlite3'))
+                mirror_snapshot(current,mirror,sha)
             return {'status':'updated','backup_time':date,'sha256':sha,'counts':counts}
 
 def main():
