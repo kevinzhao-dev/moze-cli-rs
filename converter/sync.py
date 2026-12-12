@@ -172,8 +172,10 @@ def build(export, db, metadata):
     finally:
         con.close()
 
-def sync(source,data,node,mirror=None):
+def sync(source,data,node,mirror=None,*,progress=None):
     import zipfile
+    report=progress or (lambda phase: None)
+    report('storage_setup')
     source=source.resolve();data=data.resolve();mirror=mirror.resolve() if mirror else None
     validate_paths(source,data,mirror)
     private_dir(data)
@@ -181,6 +183,7 @@ def sync(source,data,node,mirror=None):
     if lock_path.is_symlink(): raise ValueError('Invalid lock path')
     with lock_path.open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        report('source_read')
         candidates=[(stamp(p),p) for p in source.iterdir() if stamp(p) and not p.is_symlink() and p.is_file()]
         if not candidates: raise ValueError('No downloaded MOZE 4 backups found')
         date,latest=max(candidates)
@@ -203,26 +206,33 @@ def sync(source,data,node,mirror=None):
                 raise ValueError('Source changed during read; retry later')
             if sha==old.get('sha256'):
                 # Existing snapshots may have been produced by an older importer.
+                report('validation')
                 with closing(sqlite3.connect(current.as_uri()+'?mode=ro',uri=True)) as c:
                     definitions=[json.loads(row[0]) for row in c.execute('SELECT definition FROM source_schema')]
                     validate_schema(old.get('realm_schema_version'), definitions)
                 if mirror:
+                    report('mirror')
                     mirror_snapshot(current,mirror,sha)
                 return {'status':'unchanged','backup_time':date,'sha256':sha}
             if date==old.get('backup_time'): raise ValueError('Same timestamp has different backup contents')
+            report('archive_read')
             with zipfile.ZipFile(archive) as z:
                 entries=[i for i in z.infolist() if i.filename=='moze.realm']
                 if len(entries)!=1 or entries[0].file_size>512*1024*1024: raise ValueError('Invalid or oversized Realm member')
                 # Never extract archive paths. Only copy the known member to a fixed path.
                 with z.open(entries[0]) as inp,(tmp/'moze.realm').open('wb') as out: shutil.copyfileobj(inp,out)
+            report('export')
             subprocess.run([node,str(REPO/'converter/export.mjs'),str(tmp/'moze.realm'),str(tmp/'export.jsonl')],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=180)
+            report('validation')
             counts=build(tmp/'export.jsonl',tmp/'new.sqlite3',{'backup_time':date,'sha256':sha})
+            report('publication')
             private_dir(data/'archives'); private_dir(data/'snapshots')
             atomic_copy(archive,data/'archives'/(sha+'.zip'))
             atomic_copy(tmp/'new.sqlite3',data/'snapshots'/(sha+'.sqlite3'))
             # Publishing only happens after all validation; failed imports leave current intact.
             atomic_copy(tmp/'new.sqlite3',current)
             if mirror:
+                report('mirror')
                 mirror_snapshot(current,mirror,sha)
             return {'status':'updated','backup_time':date,'sha256':sha,'counts':counts}
 

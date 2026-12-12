@@ -29,7 +29,7 @@ else:
     if not binary.is_file(): p.error('Run cargo build --release first')
     python=shutil.which('python3');node=shutil.which('node')
     if not python or not node: p.error('python3 and node must be installed')
-    args=[str(binary),'sync']
+    args=[python,str(root/'scripts/scheduled_sync.py')]
     if a.mirror: args+=['--mirror',str(a.mirror.expanduser().resolve())]
     config={'Label':LABEL,'ProgramArguments':args,'WorkingDirectory':str(root),
         'EnvironmentVariables':{'HOME':str(Path.home()),'MOZE_RS_HOME':str(root),'MOZE_PYTHON':python,'MOZE_NODE':node,'REALM_DISABLE_ANALYTICS':'1'},
@@ -40,4 +40,4 @@ else:
     with plist.open('wb') as f: plistlib.dump(config,f)
     subprocess.run(['launchctl','bootstrap',domain,str(plist)],check=True)
     schedule=f'every hour at minute {a.minute:02}' if a.hourly else f'at {a.hour:02}:{a.minute:02}'
-    print(f'Installed {LABEL} {schedule} local time; also runs at login. No transaction logs.')
+    print(f'Installed {LABEL} {schedule} local time; also runs at login. Private sync status; no transaction logs.')

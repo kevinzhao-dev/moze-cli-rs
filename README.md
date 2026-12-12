@@ -82,7 +82,15 @@ python3 scripts/schedule.py uninstall
 
 The macOS LaunchAgent runs daily at the configured local time, or every hour with `--hourly`, and also at login or when loaded. Use `--minute` to choose the minute within each hour (default: 0). It requires the user to be logged in. Imports cannot run while the Mac is shut down; the next login triggers another check.
 
-Scheduling does not depend on GitHub Actions, Codex, or a cloud agent. The job does not retain transaction logs. Check `backup_time` and `imported_at` in `status`, along with the launchctl exit code, to verify updates.
+Scheduling does not depend on GitHub Actions, Codex, or a cloud agent. The scheduled
+wrapper retries temporary I/O errors, unavailable iCloud backups, and export timeouts
+up to three attempts, 60 seconds apart. Validation failures are not retried.
+It atomically saves `sync-status.json` in the private data directory (0600), recording
+run times, attempts, backup provenance, the last successful run, and a redacted failure
+stage/reason. It never records transaction contents, exception messages, or private
+paths. Check this file and the launchctl exit code for execution health; `backup_time`
+and `imported_at` in `status` describe the imported snapshot, not every sync attempt.
+Reinstall the schedule after updating the scheduler scripts to activate the wrapper.
 
 MOZE must create the source backups first. This tool does not control MOZE's backup frequency.
 
